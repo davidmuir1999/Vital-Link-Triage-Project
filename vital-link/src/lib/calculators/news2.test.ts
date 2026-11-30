@@ -1,4 +1,5 @@
-import { calculateNEWS2, getRiskColor } from "./news2";
+import { calculateNEWS2 } from "./news2";
+import { news2Risk } from "../clinical";
 
 describe("NEWS2 Clinical Algorithm", () => {
   it("should return a score of 0 for a perfectly healthy adult", () => {
@@ -46,21 +47,65 @@ describe("NEWS2 Clinical Algorithm", () => {
     expect(calculateNEWS2(copdVitals)).toBe(0);
   });
 
-  describe("Risk Color Mapping", () => {
-    it("should return green for scores 0", () => {
-      expect(getRiskColor(0)).toContain("green");
+  describe("SpO2 Scale 2 (hypercapnic respiratory failure)", () => {
+    const base = {
+      respiratoryRate: 16,
+      hypercapnicFailure: true,
+      temperature: 36.5,
+      bpSystolic: 120,
+      heartRate: 70,
+      consciousness: "ALERT" as const,
+    };
+
+    it.each([
+      [83, 3],
+      [84, 2],
+      [85, 2],
+      [86, 1],
+      [87, 1],
+      [88, 0],
+      [92, 0],
+    ])("scores SpO2 %i%% on air as %i", (oxygenSat, expected) => {
+      expect(calculateNEWS2({ ...base, oxygenSat, isOnOxygen: false })).toBe(
+        expected
+      );
     });
 
-    it("should return yellow for scores >= 1", () => {
-      expect(getRiskColor(3)).toContain("yellow");
-    });
+    it.each([93, 95, 97, 100])(
+      "does not penalise SpO2 %i%% when the patient is on air",
+      (oxygenSat) => {
+        expect(calculateNEWS2({ ...base, oxygenSat, isOnOxygen: false })).toBe(
+          0
+        );
+      }
+    );
 
-    it("should return orange for scores >= 5", () => {
-      expect(getRiskColor(6)).toContain("orange");
+    // Expected totals include the +2 for supplemental oxygen.
+    it.each([
+      [93, 1 + 2],
+      [94, 1 + 2],
+      [95, 2 + 2],
+      [96, 2 + 2],
+      [97, 3 + 2],
+    ])("scores SpO2 %i%% on oxygen as %i in total", (oxygenSat, expected) => {
+      expect(calculateNEWS2({ ...base, oxygenSat, isOnOxygen: true })).toBe(
+        expected
+      );
     });
+  });
 
-    it("should return red for scores 7+", () => {
-      expect(getRiskColor(9)).toContain("red");
+  describe("Clinical risk bands (RCP NEWS2 aggregate score)", () => {
+    it.each([
+      [0, "low", "neutral"],
+      [4, "low", "neutral"],
+      [5, "medium", "warning"],
+      [6, "medium", "warning"],
+      [7, "high", "danger"],
+      [15, "high", "danger"],
+    ])("scores %i as %s risk (%s tone)", (score, level, tone) => {
+      const risk = news2Risk(score);
+      expect(risk.level).toBe(level);
+      expect(risk.tone).toBe(tone);
     });
   });
 });

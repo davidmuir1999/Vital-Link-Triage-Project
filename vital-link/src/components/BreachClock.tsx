@@ -1,44 +1,41 @@
-"use client"
+"use client";
 
 import { useEffect, useState } from "react";
+import { Clock } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { BREACH_WINDOW_MS, breachTone } from "../lib/clinical";
+import { TONES } from "../lib/ui/tones";
 
-type BreachClockProps = {
-    admissionDate: Date;
-}
+/** Time left until the four-hour emergency-care standard is breached. */
+export default function BreachClock({ admissionDate }: { admissionDate: Date }) {
+  const [now, setNow] = useState<number | null>(null);
 
+  useEffect(() => {
+    const tick = () => setNow(Date.now());
+    tick();
+    const interval = setInterval(tick, 30_000);
+    return () => clearInterval(interval);
+  }, []);
 
-export default function BreachClock({ admissionDate }: BreachClockProps ) {
+  if (now === null) {
+    return <span className="text-xs text-muted-foreground">–</span>;
+  }
 
-    const [timeLeft, setTimeLeft] = useState<number | null>(null);
+  const remaining = new Date(admissionDate).getTime() + BREACH_WINDOW_MS - now;
+  const tone = breachTone(remaining);
+  const minutes = Math.floor(Math.abs(remaining) / 60_000);
+  const span = `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, "0")}m`;
 
-    useEffect(() => {
-        const fourHoursInMs = 4 * 60 * 60 * 1000;
-        const breachTargetTime = new Date(admissionDate).getTime() + fourHoursInMs;
-
-        const calculateTimeLeft = () => {
-            const now = new Date().getTime();
-            const difference = breachTargetTime - now;
-            setTimeLeft(difference);
-        };
-
-        calculateTimeLeft();
-        const interval = setInterval(calculateTimeLeft, 1000);
-
-        return () => clearInterval(interval);
-    }, [admissionDate]);
-
-    if(timeLeft === null) return <span className="text-gray-400">Loading countdown...</span>;
-
-    const hoursLeft = Math.floor(timeLeft / (1000 * 60 * 60));
-    const minutesLeft = Math.floor((timeLeft % (1000 * 60 * 60)) / (1000 * 60));
-
-    const isCritical = timeLeft <= 30 * 60 * 1000;
-    const isWarning = timeLeft <= 60 * 60 * 1000;
-
-    return (
-        <div className={`font-mono text-sm font-bold ${isCritical ? "text-red-600 animate-pulse" : isWarning ? "text-orange-500" : "text-green-600"}`}>
-            {hoursLeft > 0 ? `${hoursLeft}h ` : ""}
-            {minutesLeft}m left
-        </div>
-    );
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1 text-xs tabular",
+        tone === "neutral" ? "text-muted-foreground" : TONES[tone].text,
+        tone !== "neutral" && "font-medium"
+      )}
+    >
+      <Clock aria-hidden className="size-3.5" />
+      {remaining > 0 ? `${span} to breach` : `Breached ${span} ago`}
+    </span>
+  );
 }

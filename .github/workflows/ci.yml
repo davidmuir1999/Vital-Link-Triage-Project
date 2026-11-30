@@ -8,18 +8,18 @@ on:
 
 jobs:
   test:
-    name: Run Jest & Playwright Tests
+    name: Lint, Typecheck, Jest & Playwright
     timeout-minutes: 15
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
-          node-version: "20"
+          node-version: "24"
           cache: "npm"
           cache-dependency-path: "./vital-link/package-lock.json"
 
@@ -27,9 +27,17 @@ jobs:
         working-directory: ./vital-link
         run: npm ci
 
+      - name: Lint
+        working-directory: ./vital-link
+        run: npm run lint
+
+      - name: Typecheck
+        working-directory: ./vital-link
+        run: npx tsc --noEmit
+
       - name: Run Jest Unit Tests
         working-directory: ./vital-link
-        run: npx run test --ci --passWithNoTests
+        run: npm test -- --ci
 
       - name: Install Playwright Browsers
         working-directory: ./vital-link
@@ -45,7 +53,6 @@ jobs:
           NEXTAUTH_SECRET: ${{ secrets.NEXTAUTH_SECRET }}
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           DIRECT_URL: ${{ secrets.DIRECT_URL }}
-          FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
       - name: Upload Playwright Report
         uses: actions/upload-artifact@v4

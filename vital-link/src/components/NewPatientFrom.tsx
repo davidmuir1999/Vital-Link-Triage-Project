@@ -1,17 +1,24 @@
 "use client";
 
-import { useForm } from "react-hook-form";
+import { useState } from "react";
+import { useForm, useWatch, type Control } from "react-hook-form";
 import z from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { TriageSchema } from "../lib/validations/triage";
-import { calculateNEWS2, getRiskColor } from "../lib/calculators/news2";
-import { createPatient } from "../actions/triage";
-import { Button } from "./ui/button";
-import { useRouter } from "next/navigation";
 import SelectSearch from "react-select";
+import { toast } from "sonner";
+import { cn } from "@/lib/utils";
+import { ComplaintCategoryEnum, TriageSchema } from "../lib/validations/triage";
+import { calculateNEWS2 } from "../lib/calculators/news2";
+import { CONSCIOUSNESS_LABELS, complaintLabel, news2Risk } from "../lib/clinical";
+import { TONES } from "../lib/ui/tones";
+import { createPatient } from "../actions/triage";
+import { useDemoSwitch } from "../hooks/use-demo-switch";
+import { Button } from "./ui/button";
+import { Checkbox } from "./ui/checkbox";
 import {
   Form,
   FormControl,
+  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -25,550 +32,438 @@ import {
   SelectTrigger,
   SelectValue,
 } from "./ui/select";
-import { Checkbox } from "./ui/checkbox";
-import { useState } from "react";
 import { Spinner } from "./ui/spinner";
-import { toast } from "sonner";
+import { StatusBadge } from "./common/StatusBadge";
 
-export default function NewPatientForm() {
-  const router = useRouter();
-  const [isSubmitting, setIsSubmitting] = useState(false);
+type FormInput = z.input<typeof TriageSchema>;
+type FormOutput = z.output<typeof TriageSchema>;
+type Consciousness = FormOutput["consciousness"];
 
-  const form = useForm<
-    z.input<typeof TriageSchema>,
-    any,
-    z.output<typeof TriageSchema>
-  >({
-    resolver: zodResolver(TriageSchema),
-    mode: "onBlur",
-    defaultValues: {
-      firstName: "",
-      lastName: "",
-      nhsNumber: "",
-      complaintDetails: "",
-      complaintCategory: [],
-      gender: undefined,
-      dob: undefined,
-      respiratoryRate: "",
-      isOnOxygen: false,
-      hypercapnicFailure: false,
-      consciousness: undefined,
-      heartRate: "",
-      bpSystolic: "",
-      temperature: "",
-      oxygenSat: "",
-    },
+const EMPTY: FormInput = {
+  firstName: "",
+  lastName: "",
+  nhsNumber: "",
+  complaintDetails: "",
+  complaintCategory: [],
+  gender: undefined as unknown as FormInput["gender"],
+  dob: undefined,
+  respiratoryRate: "",
+  isOnOxygen: false,
+  hypercapnicFailure: false,
+  consciousness: undefined as unknown as FormInput["consciousness"],
+  heartRate: "",
+  bpSystolic: "",
+  temperature: "",
+  oxygenSat: "",
+};
+
+const VITALS = [
+  { name: "respiratoryRate", label: "Respiratory rate", unit: "/min" },
+  { name: "oxygenSat", label: "SpO₂", unit: "%" },
+  { name: "temperature", label: "Temperature", unit: "°C", step: "0.1" },
+  { name: "bpSystolic", label: "Systolic BP", unit: "mmHg" },
+  { name: "heartRate", label: "Heart rate", unit: "bpm" },
+] as const;
+
+const complaintOptions = ComplaintCategoryEnum.options.map((value) => ({
+  value,
+  label: complaintLabel(value),
+}));
+
+function Section({
+  title,
+  description,
+  children,
+}: {
+  title: string;
+  description?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="border-b px-5 py-6 last:border-b-0 sm:px-6">
+      <h2 className="text-sm font-semibold text-foreground">{title}</h2>
+      {description && <p className="mt-0.5 text-sm text-muted-foreground">{description}</p>}
+      <div className="mt-4">{children}</div>
+    </section>
+  );
+}
+
+/** Live NEWS2 preview: only shown once every observation is present. */
+function News2Preview({ control }: { control: Control<FormInput, unknown, FormOutput> }) {
+  const [rr, hyper, sat, onO2, temp, bp, hr, avpu] = useWatch({
+    control,
+    name: [
+      "respiratoryRate",
+      "hypercapnicFailure",
+      "oxygenSat",
+      "isOnOxygen",
+      "temperature",
+      "bpSystolic",
+      "heartRate",
+      "consciousness",
+    ],
   });
 
-  async function onSubmit(data: z.output<typeof TriageSchema>) {
-    setIsSubmitting(true);
+  const numbers = [rr, sat, temp, bp, hr].map((v) =>
+    v === "" || v === undefined || v === null ? NaN : Number(v)
+  );
+  const complete = numbers.every((n) => Number.isFinite(n)) && !!avpu;
+  const score = complete
+    ? calculateNEWS2({
+        respiratoryRate: numbers[0],
+        oxygenSat: numbers[1],
+        temperature: numbers[2],
+        bpSystolic: numbers[3],
+        heartRate: numbers[4],
+        hypercapnicFailure: Boolean(hyper),
+        isOnOxygen: Boolean(onO2),
+        consciousness: avpu as Consciousness,
+      })
+    : null;
+  const risk = score === null ? null : news2Risk(score);
 
-    const sanitizedData = {
+  return (
+    <div aria-live="polite">
+      <p className="text-sm font-medium text-muted-foreground">NEWS2</p>
+      {risk && score !== null ? (
+        <>
+          <div className="mt-1 flex items-center gap-3">
+            <span
+              className={cn(
+                "text-4xl font-semibold tabular",
+                risk.tone === "neutral" ? "text-foreground" : TONES[risk.tone].text
+              )}
+            >
+              {score}
+            </span>
+            <StatusBadge tone={risk.tone}>{risk.label} risk</StatusBadge>
+          </div>
+          <p className="mt-2 text-sm text-muted-foreground">{risk.response}</p>
+        </>
+      ) : (
+        <>
+          <p className="mt-1 text-4xl font-semibold text-muted-foreground/40">–</p>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Enter all observations to calculate the score.
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
+export default function NewPatientForm() {
+  const { announce } = useDemoSwitch();
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const form = useForm<FormInput, unknown, FormOutput>({
+    resolver: zodResolver(TriageSchema),
+    mode: "onBlur",
+    defaultValues: EMPTY,
+  });
+
+  async function onSubmit(data: FormOutput) {
+    setIsSubmitting(true);
+    const result = await createPatient({
       ...data,
       nhsNumber: data.nhsNumber.replace(/\s/g, ""),
-    };
-
-    const result = await createPatient(sanitizedData);
-
+    });
     setIsSubmitting(false);
 
     if (result?.error) {
-      toast.error("Failed to save patient. Please try again.");
-    } else {
-      toast.success("Patient Admitted");
-      router.push("/dashboard");
+      toast.error("Couldn't admit the patient. Please try again.");
+      return;
     }
+
+    announce("Patient Admitted", "TRIAGE_NURSE");
+    form.reset(EMPTY);
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
-
-  const watchedVitals = form.watch([
-    "respiratoryRate",
-    "hypercapnicFailure",
-    "oxygenSat",
-    "isOnOxygen",
-    "temperature",
-    "bpSystolic",
-    "heartRate",
-    "consciousness",
-  ]);
-
-  const currentScore = calculateNEWS2({
-    respiratoryRate: Number(watchedVitals[0]) || 16,
-    hypercapnicFailure: Boolean(watchedVitals[1]),
-    oxygenSat: Number(watchedVitals[2]) || 96,
-    isOnOxygen: Boolean(watchedVitals[3]),
-    temperature: Number(watchedVitals[4]) || 36.5,
-    bpSystolic: Number(watchedVitals[5]) || 160,
-    heartRate: Number(watchedVitals[6]) || 70,
-    consciousness:
-      (watchedVitals[7] as
-        | "ALERT"
-        | "CONFUSION"
-        | "VOICE"
-        | "PAIN"
-        | "UNRESPONSIVE") || "ALERT",
-  });
-
-  const scoreColor = getRiskColor(currentScore);
 
   return (
     <Form {...form}>
-      <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
-        <div className="space-y-4 p-5 border rounded-xl bg-white shadow-sm">
-          <h3 className="font-semibold text-gray-900">Patient Demographics</h3>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            <FormField
-              control={form.control}
-              name="firstName"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>First Name</FormLabel>
-                  <FormControl>
-                    <Input placeholder="John" {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="lastName"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Last Name</FormLabel>
-                  <FormControl>
-                    <Input placeholder="Doe" {...field} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="nhsNumber"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>NHS Number</FormLabel>
-                  <FormControl>
-                    <Input
-                      placeholder="123 456 7890"
-                      {...field}
-                      onChange={(e) => {
-                        const rawValue = e.target.value.replace(/\D/g, "");
-                        const formatted =
-                          rawValue.length > 6
-                            ? `${rawValue.slice(0, 3)} ${rawValue.slice(
-                                3,
-                                6
-                              )} ${rawValue.slice(6, 10)}`
-                            : rawValue.length > 3
-                            ? `${rawValue.slice(0, 3)} ${rawValue.slice(3, 6)}`
-                            : rawValue;
-                        field.onChange(formatted);
-                      }}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="dob"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Date of Birth</FormLabel>
-                  <FormControl>
-                    <Input
-                      type="date"
-                      name={field.name}
-                      onChange={field.onChange}
-                      onBlur={field.onBlur}
-                      value={
-                        field.value
-                          ? new Date(field.value as string)
-                              .toISOString()
-                              .split("T")[0]
-                          : ""
-                      }
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="gender"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Gender</FormLabel>
-                  <Select
-                    onValueChange={field.onChange}
-                    defaultValue={field.value}
-                  >
+      <form
+        onSubmit={form.handleSubmit(onSubmit)}
+        className="grid items-start gap-6 lg:grid-cols-[1fr_18rem]"
+      >
+        <div className="rounded-lg border bg-card">
+          <Section title="Patient details">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <FormField
+                control={form.control}
+                name="firstName"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>First name</FormLabel>
                     <FormControl>
-                      <SelectTrigger>
-                        <SelectValue placeholder="Select gender" />
-                      </SelectTrigger>
+                      <Input autoComplete="off" {...field} />
                     </FormControl>
-                    <SelectContent>
-                      <SelectItem value="MALE">Male</SelectItem>
-                      <SelectItem value="FEMALE">Female</SelectItem>
-                      <SelectItem value="OTHER">Other</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </div>
-        </div>
-
-        <div className="space-y-4 p-5 border border-blue-100 rounded-xl bg-blue-50/50 shadow-sm">
-          <div className="pb-2 border-b border-blue-100">
-            <h3 className="font-semibold text-blue-900 m-0">
-              Vital Signs (NEWS2)
-            </h3>
-            <span className="text-xs font-mono bg-blue-100 text-blue-800 px-2 py-1 rounded inline-block mt-2">
-              Protocol: Adult (16+)
-            </span>
-          </div>
-
-          <div className="grid grid-cols-2 md:grid-cols-3 gap-5 pt-2">
-            <FormField
-              control={form.control}
-              name="respiratoryRate"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Resp Rate (bpm)</FormLabel>
-                  <FormControl>
-                    <Input
-                      type="number"
-                      {...field}
-                      value={field.value as string | number}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="oxygenSat"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>SpO₂ (%)</FormLabel>
-                  <FormControl>
-                    <Input
-                      type="number"
-                      {...field}
-                      value={field.value as string | number}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="temperature"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Temp (°C)</FormLabel>
-                  <FormControl>
-                    <Input
-                      type="number"
-                      {...field}
-                      value={field.value as string | number}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="bpSystolic"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Systolic BP</FormLabel>
-                  <FormControl>
-                    <Input
-                      type="number"
-                      {...field}
-                      value={field.value as string | number}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="heartRate"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Heart Rate</FormLabel>
-                  <FormControl>
-                    <Input
-                      type="number"
-                      {...field}
-                      value={field.value as string | number}
-                    />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="consciousness"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Consciousness</FormLabel>
-                  <Select
-                    onValueChange={field.onChange}
-                    defaultValue={field.value}
-                  >
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="lastName"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Last name</FormLabel>
                     <FormControl>
-                      <SelectTrigger className="bg-white">
-                        <SelectValue placeholder="Select level" />
-                      </SelectTrigger>
+                      <Input autoComplete="off" {...field} />
                     </FormControl>
-                    <SelectContent>
-                      <SelectItem value="ALERT">Alert</SelectItem>
-                      <SelectItem value="CONFUSION">Confusion</SelectItem>
-                      <SelectItem value="VOICE">Voice</SelectItem>
-                      <SelectItem value="PAIN">Pain</SelectItem>
-                      <SelectItem value="UNRESPONSIVE">Unresponsive</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4 pt-4">
-            <FormField
-              control={form.control}
-              name="hypercapnicFailure"
-              render={({ field }) => (
-                <FormItem className="flex flex-row items-center space-x-3 space-y-0 border border-blue-200 bg-white p-4 rounded-lg shadow-sm hover:border-blue-300 transition-colors cursor-pointer">
-                  <FormControl>
-                    <Checkbox
-                      checked={field.value as boolean}
-                      onCheckedChange={field.onChange}
-                      className="data-[state=checked]:bg-blue-600 border-blue-300"
-                    />
-                  </FormControl>
-                  <div className="space-y-1 leading-none">
-                    <FormLabel className="cursor-pointer font-medium">
-                      Use SpO₂ Scale 2
-                    </FormLabel>
-                    <p className="text-xs text-gray-500">
-                      Known COPD / Type 2 Respiratory Failure (Target 88-92%)
-                    </p>
-                  </div>
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="isOnOxygen"
-              render={({ field }) => (
-                <FormItem className="flex flex-row items-center space-x-3 space-y-0 border border-blue-200 bg-white p-4 rounded-lg shadow-sm hover:border-blue-300 transition-colors cursor-pointer">
-                  <FormControl>
-                    <Checkbox
-                      checked={field.value as boolean}
-                      onCheckedChange={field.onChange}
-                      className="data-[state=checked]:bg-blue-600 border-blue-300"
-                    />
-                  </FormControl>
-                  <div className="space-y-1 leading-none">
-                    <FormLabel className="cursor-pointer font-medium">
-                      Patient is on O₂
-                    </FormLabel>
-                    <p className="text-xs text-gray-500">
-                      Check if patient is currently receiving Air/O₂ therapy
-                    </p>
-                  </div>
-                </FormItem>
-              )}
-            />
-          </div>
-
-          <div
-            className={`mt-6 p-5 rounded-xl flex items-center justify-between border-2 shadow-sm transition-colors ${
-              scoreColor.includes("red")
-                ? "border-red-500 bg-red-50"
-                : "border-gray-200 bg-white"
-            }`}
-          >
-            <div>
-              <h3 className="font-bold text-lg text-gray-900">
-                Live NEWS2 Score
-              </h3>
-              <p className="text-sm text-gray-500">
-                Calculated automatically from vital signs
-              </p>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="nhsNumber"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>NHS number</FormLabel>
+                    <FormControl>
+                      <Input
+                        inputMode="numeric"
+                        placeholder="000 000 0000"
+                        className="tabular"
+                        {...field}
+                        onChange={(e) => {
+                          const d = e.target.value.replace(/\D/g, "").slice(0, 10);
+                          field.onChange(
+                            d.length > 6
+                              ? `${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6)}`
+                              : d.length > 3
+                                ? `${d.slice(0, 3)} ${d.slice(3)}`
+                                : d
+                          );
+                        }}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="dob"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Date of birth</FormLabel>
+                    <FormControl>
+                      <Input
+                        type="date"
+                        name={field.name}
+                        onChange={field.onChange}
+                        onBlur={field.onBlur}
+                        value={
+                          field.value
+                            ? new Date(field.value as string).toISOString().split("T")[0]
+                            : ""
+                        }
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="gender"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>Gender</FormLabel>
+                    <Select onValueChange={field.onChange} value={field.value ?? ""}>
+                      <FormControl>
+                        <SelectTrigger className="w-full">
+                          <SelectValue placeholder="Select gender" />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        <SelectItem value="MALE">Male</SelectItem>
+                        <SelectItem value="FEMALE">Female</SelectItem>
+                        <SelectItem value="OTHER">Other</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
             </div>
-            <div
-              className={`text-4xl font-black px-6 py-2 rounded-lg shadow-inner ${scoreColor}`}
-            >
-              {currentScore}
+          </Section>
+
+          <Section title="Observations" description="Adult NEWS2 (age 16 and over).">
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+              {VITALS.map((v) => (
+                <FormField
+                  key={v.name}
+                  control={form.control}
+                  name={v.name}
+                  render={({ field }) => (
+                    <FormItem>
+                      <div className="flex items-baseline justify-between gap-2 whitespace-nowrap">
+                        <FormLabel className="min-w-0 truncate">{v.label}</FormLabel>
+                        <span className="text-xs text-muted-foreground">{v.unit}</span>
+                      </div>
+                      <FormControl>
+                        <Input
+                          type="number"
+                          inputMode="decimal"
+                          step={"step" in v ? v.step : undefined}
+                          className="tabular"
+                          {...field}
+                          value={field.value as string | number}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              ))}
+              <FormField
+                control={form.control}
+                name="consciousness"
+                render={({ field }) => (
+                  <FormItem>
+                    <div className="flex items-baseline justify-between gap-2 whitespace-nowrap">
+                      <FormLabel className="min-w-0 truncate">Consciousness</FormLabel>
+                      <span className="text-xs text-muted-foreground">ACVPU</span>
+                    </div>
+                    <Select onValueChange={field.onChange} value={field.value ?? ""}>
+                      <FormControl>
+                        <SelectTrigger className="w-full">
+                          <SelectValue placeholder="Select level" />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        {Object.entries(CONSCIOUSNESS_LABELS).map(([value, label]) => (
+                          <SelectItem key={value} value={value}>
+                            {label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
             </div>
-          </div>
-        </div>
 
-        <div className="space-y-5 p-5 border rounded-xl bg-white shadow-sm">
-          <h3 className="font-semibold text-gray-900 mb-2">
-            Clinical Presentation
-          </h3>
+            <div className="mt-5 space-y-3">
+              <FormField
+                control={form.control}
+                name="isOnOxygen"
+                render={({ field }) => (
+                  <FormItem className="flex items-start gap-3">
+                    <FormControl>
+                      <Checkbox
+                        checked={field.value as boolean}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                    <FormLabel className="font-normal">Receiving supplemental oxygen</FormLabel>
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="hypercapnicFailure"
+                render={({ field }) => (
+                  <FormItem className="flex items-start gap-3">
+                    <FormControl>
+                      <Checkbox
+                        checked={field.value as boolean}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                    <div className="space-y-0.5">
+                      <FormLabel className="font-normal">Use SpO₂ Scale 2</FormLabel>
+                      <FormDescription className="text-xs">
+                        Confirmed hypercapnic respiratory failure, target 88–92%.
+                      </FormDescription>
+                    </div>
+                  </FormItem>
+                )}
+              />
+            </div>
+          </Section>
 
-          <FormField
-            control={form.control}
-            name="complaintCategory"
-            render={({ field }) => {
-              const complaintOptions = [
-                "CHEST_PAIN",
-                "PALPITATIONS",
-                "HYPERTENSION",
-                "CARDIAC_ARREST",
-                "SHORTNESS_OF_BREATH",
-                "ASTHMA_COPD_FLARE",
-                "RESPIRATORY_ARREST",
-                "COUGH_HEMOPTYSIS",
-                "HEADACHE",
-                "SEIZURE",
-                "STROKE_CVA",
-                "LOSS_OF_CONSCIOUSNESS",
-                "CONFUSION_ALTERED_STATE",
-                "DIZZINESS_VERTIGO",
-                "ABDOMINAL_PAIN",
-                "NAUSEA_VOMITING",
-                "GI_BLEED",
-                "DIARRHEA",
-                "TRAUMA_FALL",
-                "TRAUMA_ROAD_ACCIDENT",
-                "TRAUMA_ASSAULT",
-                "BURN",
-                "LACERATION_CUT",
-                "HEAD_INJURY",
-                "FRACTURE_DISLOCATION",
-                "SUICIDAL_IDEATION",
-                "SELF_HARM",
-                "PSYCHOSIS_MANIA",
-                "ANXIETY_PANIC",
-                "AGGRESSIVE_BEHAVIOR",
-                "FEVER_SEPSIS",
-                "ALLERGIC_REACTION",
-                "OVERDOSE_POISONING",
-                "PREGNANCY_COMPLICATION",
-                "GENERAL_MALAISE",
-                "OTHER",
-              ].map((item) => ({
-                value: item,
-                label: item.replace(/_/g, " "),
-              }));
-
-              const selectedValues =
-                field.value?.map((val: string) =>
-                  complaintOptions.find((opt) => opt.value === val)
-                ) || [];
-
-              return (
-                <FormItem>
-                  <FormLabel>Presenting Complaints</FormLabel>
-                  <FormControl>
+          <Section title="Presenting complaint">
+            <div className="space-y-4">
+              <FormField
+                control={form.control}
+                name="complaintCategory"
+                render={({ field, fieldState }) => (
+                  <FormItem>
+                    <FormLabel htmlFor="complaints">Complaints</FormLabel>
                     <SelectSearch
                       isMulti
-                      placeholder="Search and select complaints..."
+                      inputId="complaints"
+                      placeholder="Search complaints…"
                       options={complaintOptions}
-                      value={selectedValues}
-                      onChange={(selectedOptions) => {
-                        field.onChange(
-                          selectedOptions
-                            ? selectedOptions.map((opt) => opt?.value)
-                            : []
-                        );
-                      }}
-                      className="text-sm"
-                      styles={{
-                        control: (baseStyles, state) => ({
-                          ...baseStyles,
-                          borderColor: state.isFocused ? "#3b82f6" : "#e5e7eb",
-                          boxShadow: state.isFocused
-                            ? "0 0 0 1px #3b82f6"
-                            : "none",
-                          borderRadius: "0.5rem",
-                          padding: "2px",
-                        }),
-                        multiValue: (baseStyles) => ({
-                          ...baseStyles,
-                          backgroundColor: "#eff6ff",
-                          borderRadius: "6px",
-                        }),
-                        multiValueLabel: (baseStyles) => ({
-                          ...baseStyles,
-                          color: "#1d4ed8",
-                          fontWeight: 500,
-                        }),
+                      value={complaintOptions.filter((o) =>
+                        (field.value as string[] | undefined)?.includes(o.value)
+                      )}
+                      onChange={(selected) => field.onChange(selected.map((o) => o.value))}
+                      onBlur={field.onBlur}
+                      aria-invalid={!!fieldState.error}
+                      classNames={{
+                        control: (state) =>
+                          cn(
+                            "!min-h-9 !rounded-md !border-input !bg-card !shadow-none text-sm",
+                            fieldState.error && "!border-destructive",
+                            state.isFocused && "!border-ring !ring-[3px] !ring-ring/50"
+                          ),
+                        placeholder: () => "!text-muted-foreground",
+                        multiValue: () => "!rounded !bg-secondary",
+                        multiValueLabel: () => "!text-secondary-foreground !text-xs",
+                        menu: () => "!rounded-md !border !shadow-md text-sm",
+                        option: (state) =>
+                          cn(
+                            "!cursor-pointer",
+                            state.isFocused && "!bg-accent !text-accent-foreground",
+                            state.isSelected && "!bg-primary !text-primary-foreground"
+                          ),
                       }}
                     />
-                  </FormControl>
-                  <p className="text-xs text-gray-500 mt-1">
-                    You can search and select multiple conditions.
-                  </p>
-                  <FormMessage />
-                </FormItem>
-              );
-            }}
-          />
-
-          <FormField
-            control={form.control}
-            name="complaintDetails"
-            render={({ field }) => (
-              <FormItem className="pt-2">
-                <FormLabel>Clinical Notes</FormLabel>
-                <FormControl>
-                  <textarea
-                    className="flex min-h-25 w-full rounded-lg border border-gray-200 bg-transparent px-3 py-2 text-sm placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
-                    placeholder="Provide additional context (e.g. 'Patient states pain started 2 hours ago. Radiating to left arm.')"
-                    {...field}
-                  />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="complaintDetails"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>
+                      Triage notes{" "}
+                      <span className="font-normal text-muted-foreground">(optional)</span>
+                    </FormLabel>
+                    <FormControl>
+                      <textarea
+                        rows={3}
+                        placeholder="e.g. Pain started 2 hours ago, radiating to the left arm."
+                        className="w-full rounded-md border border-input bg-card px-3 py-2 text-sm outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                        {...field}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
+          </Section>
         </div>
 
-        <Button
-          type="submit"
-          disabled={isSubmitting}
-          className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-6 text-lg rounded-xl shadow-lg transition-all"
-        >
-          {isSubmitting ? (
-            <span className="flex items-center gap-2">
-              <Spinner className="w-5 h-5 text-white" /> Processing Admission...
-            </span>
-          ) : (
-            "Complete Triage Admission"
-          )}
-        </Button>
+        <aside className="rounded-lg border bg-card p-5 lg:sticky lg:top-20">
+          <News2Preview control={form.control} />
+          <Button type="submit" disabled={isSubmitting} className="mt-5 w-full">
+            {isSubmitting && <Spinner />}
+            {isSubmitting ? "Admitting…" : "Admit patient"}
+          </Button>
+          <p className="mt-2 text-xs text-muted-foreground">
+            The score is recalculated on the server when the patient is saved.
+          </p>
+        </aside>
       </form>
     </Form>
   );

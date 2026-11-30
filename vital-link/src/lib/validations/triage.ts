@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 // We mirror the Prisma Enum here for validation
-const ComplaintCategoryEnum = z.enum([
+export const ComplaintCategoryEnum = z.enum([
   "CHEST_PAIN",
   "PALPITATIONS",
   "HYPERTENSION",
@@ -40,58 +40,55 @@ const ComplaintCategoryEnum = z.enum([
   "OTHER",
 ]);
 
+/** A required number field with consistent "Enter…" / range messages. */
+function measurement(label: string, min: number, max: number, unit = "") {
+  const name = label[0].toUpperCase() + label.slice(1);
+  const range = `${name} must be between ${min} and ${max}${unit}`;
+  return z.preprocess(
+    (val) => (val === "" || val === undefined || val === null ? undefined : Number(val)),
+    z.number({ error: `Enter ${label}` }).min(min, range).max(max, range)
+  );
+}
+
 export const TriageSchema = z.object({
-  firstName: z.string().min(2, "First name is too short"),
-  lastName: z.string().min(2, "Last name is too short"),
+  firstName: z
+    .string()
+    .trim()
+    .min(1, "Enter a first name")
+    .min(2, "First name must be at least 2 characters"),
+  lastName: z
+    .string()
+    .trim()
+    .min(1, "Enter a last name")
+    .min(2, "Last name must be at least 2 characters"),
 
   dob: z.preprocess(
     (val) =>
       val === "" || val === undefined ? undefined : new Date(val as string),
-    z.date({ error: "Date of birth is required" })
+    z.date({ error: "Enter date of birth" })
   ),
   gender: z.enum(["MALE", "FEMALE", "OTHER"], {
-    error: () => "Please select a gender",
+    error: () => "Select gender",
   }),
-  nhsNumber: z.string()
-  .transform((val) => val.replace(/\s/g, "")) 
-  .pipe(
-    z.string().length(10, "NHS Number must be exactly 10 digits")
-  ),
+  nhsNumber: z
+    .string()
+    .transform((val) => val.replace(/\s/g, ""))
+    .pipe(z.string().length(10, "Enter a 10-digit NHS number")),
 
-  respiratoryRate: z.preprocess(
-    (val) => (val === "" || val === undefined ? undefined : Number(val)),
-    z.number({ error: "Resrpiratory rate is required" }).min(0).max(100)
-  ),
-  oxygenSat: z.preprocess(
-    (val) => (val === "" || val === undefined ? undefined : Number(val)),
-    z.number({ error: "Oxygen saturation is required" }).min(0).max(100)
-  ),
-  isOnOxygen: z.boolean().default(false), // Checkbox
-  hypercapnicFailure: z.boolean().default(false), // Checkbox (Risk of Type 2 failure)
+  respiratoryRate: measurement("respiratory rate", 0, 100),
+  oxygenSat: measurement("SpO₂", 0, 100, "%"),
+  isOnOxygen: z.boolean().default(false),
+  hypercapnicFailure: z.boolean().default(false),
+  temperature: measurement("temperature", 20, 45, "°C"),
+  bpSystolic: measurement("systolic BP", 0, 300),
+  heartRate: measurement("heart rate", 0, 300),
 
-  temperature: z.preprocess(
-    (val) => (val === "" || val === undefined ? undefined : Number(val)),
-    z.number({ error: "Temperature is required" }).min(20).max(45)
-  ),
-  bpSystolic: z.preprocess(
-    (val) => (val === "" || val === undefined ? undefined : Number(val)),
-    z.number({ error: "Systolic blood pressure is required" }).min(0).max(300)
-  ),
-  heartRate: z.preprocess(
-    (val) => (val === "" || val === undefined ? undefined : Number(val)),
-    z.number({ error: "Heart rate is required" }).min(0).max(300)
-  ),
-
-  consciousness: z.enum([
-    "ALERT",
-    "CONFUSION",
-    "VOICE",
-    "PAIN",
-    "UNRESPONSIVE",
-  ]),
+  consciousness: z.enum(["ALERT", "CONFUSION", "VOICE", "PAIN", "UNRESPONSIVE"], {
+    error: () => "Select consciousness level",
+  }),
 
   complaintCategory: z
-    .array(z.string())
+    .array(ComplaintCategoryEnum)
     .min(1, "Select at least one complaint"),
   complaintDetails: z.string().optional(),
 });

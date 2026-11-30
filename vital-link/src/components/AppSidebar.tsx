@@ -4,64 +4,72 @@ import {
   Activity,
   LayoutDashboard,
   Bed,
-  Users,
-  Settings,
-  HeartPulse,
+  BedDouble,
+  Sparkles,
 } from "lucide-react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
 import {
   Sidebar,
   SidebarContent,
   SidebarFooter,
   SidebarGroup,
   SidebarGroupContent,
-  SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
-  useSidebar,
 } from "./ui/sidebar";
 import LogoutButton from "./LogoutButton";
 import { Session } from "next-auth";
+import { roleLabel } from "../lib/format";
 
+// Mirrors the route permissions enforced in proxy.ts.
 const navItems = [
-  { title: "Dashboard", url: "/dashboard", icon: LayoutDashboard },
-  { title: "Triage Queue", url: "/dashboard", icon: Activity },
-  { title: "Bed Bureau", url: "/dashboard", icon: Bed },
-  { title: "Patient Roster", url: "/dashboard", icon: Users },
-  { title: "Settings", url: "/dashboard", icon: Settings },
+  { title: "Overview", url: "/dashboard", icon: LayoutDashboard, roles: null },
+  { title: "Triage admission", url: "/triage", icon: Activity, roles: ["TRIAGE_NURSE"] },
+  { title: "Bed bureau", url: "/ops", icon: Bed, roles: ["SITE_MANAGER"] },
+  { title: "Wards", url: "/ward", icon: BedDouble, roles: ["DOCTOR", "WARD_NURSE"] },
+  { title: "Cleaning", url: "/cleaning", icon: Sparkles, roles: ["CLEANER"] },
 ];
 
-export function AppSidebar({session}: {session: Session | null}) {
-  const { isMobile, state } = useSidebar();
-
-  const isExpanded = state === "expanded" || isMobile;
+export function AppSidebar({ session }: { session: Session | null }) {
+  const pathname = usePathname();
+  const role = session?.user?.role;
+  const name = session?.user?.name ?? "Staff member";
+  const visibleItems = navItems.filter(
+    (item) => !item.roles || (role && item.roles.includes(role))
+  );
 
   return (
     <Sidebar collapsible="icon">
-      <SidebarHeader className={`h-16 border-b border-gray-200 ${ state === "expanded" ? "p-4" : "p-2 items-center justify-center"}`}>
-        <div className="flex items-center gap-2 overflow-hidden">
-          <HeartPulse className="w-6 h-6 text-blue-700 shrink-0" />
-          {isExpanded && (
-            <span className="text-xl font-bold text-blue-700 whitespace-nowrap">
-              Vital-Link
-            </span>
-          )}
-        </div>
+      <SidebarHeader className="h-14 justify-center border-b px-2">
+        <Link
+          href="/dashboard"
+          className="flex items-center gap-2.5 rounded-md px-2 py-1.5 text-foreground"
+        >
+          <Activity className="size-4 shrink-0 text-primary" strokeWidth={2.25} />
+          <span className="truncate text-sm font-semibold group-data-[collapsible=icon]:hidden">
+            Vital Link
+          </span>
+        </Link>
       </SidebarHeader>
 
       <SidebarContent>
         <SidebarGroup>
-          <SidebarGroupLabel>Operations</SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
-              {navItems.map((item) => (
+              {visibleItems.map((item) => (
                 <SidebarMenuItem key={item.title}>
-                  <SidebarMenuButton asChild tooltip={item.title}>
-                    <a href={item.url}>
-                      <item.icon className="w-4 h-4" />
+                  <SidebarMenuButton
+                    asChild
+                    tooltip={item.title}
+                    isActive={pathname.startsWith(item.url)}
+                  >
+                    <Link href={item.url}>
+                      <item.icon />
                       <span>{item.title}</span>
-                    </a>
+                    </Link>
                   </SidebarMenuButton>
                 </SidebarMenuItem>
               ))}
@@ -70,31 +78,20 @@ export function AppSidebar({session}: {session: Session | null}) {
         </SidebarGroup>
       </SidebarContent>
 
-      <SidebarFooter className="p-4 border-t border-gray-200 overflow-hidden">
-        {isExpanded ? (
-          <div className="flex flex-col gap-4">
-            <div className="flex items-center gap-3">
-              <div className="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center text-blue-700 font-bold shrink-0">
-                {session?.user?.name?.[0] || "U"}
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-medium text-gray-900 truncate">
-                  {session?.user?.name || "Unknown User"}
-                </p>
-                <p className="text-xs text-gray-500 truncate uppercase">
-                  {session?.user?.role?.replace(/_/g, " ") || "STAFF"}
-                </p>
-              </div>
-            </div>
-            <LogoutButton />
+      <SidebarFooter className="border-t p-2">
+        <div className="flex items-center gap-2.5 px-1 py-1">
+          <span
+            aria-hidden
+            className="flex size-7 shrink-0 items-center justify-center rounded-full bg-secondary text-xs font-medium text-secondary-foreground"
+          >
+            {name[0]}
+          </span>
+          <div className="min-w-0 flex-1 group-data-[collapsible=icon]:hidden">
+            <p className="truncate text-sm font-medium text-foreground">{name}</p>
+            <p className="truncate text-xs text-muted-foreground">{roleLabel(role)}</p>
           </div>
-        ) : (
-          <div className="flex flex-col items-center gap-4">
-            <div className="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center text-blue-700 font-bold shrink-0">
-              {session?.user?.name?.[0] || "U"}
-            </div>
-          </div>
-        )}
+        </div>
+        <LogoutButton />
       </SidebarFooter>
     </Sidebar>
   );

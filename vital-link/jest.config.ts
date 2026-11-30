@@ -8,6 +8,8 @@ const createJestConfig = nextJest({
 const config: Config = {
   coverageProvider: 'v8',
   testEnvironment: 'jsdom',
+  // Playwright specs live in /tests and are run by `npx playwright test`.
+  testPathIgnorePatterns: ['/node_modules/', '<rootDir>/tests/'],
   moduleNameMapper: {
     '^@/(.*)$': '<rootDir>/$1',
   },

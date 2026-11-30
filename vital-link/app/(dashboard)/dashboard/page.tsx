@@ -1,6 +1,8 @@
 import { getServerSession } from "next-auth"
 import { authOptions } from "@/app/api/auth/[...nextauth]/route"
 import { redirect } from "next/navigation"
+import { UserX } from "lucide-react"
+import { StatePanel } from "@/src/components/common/StatePanel"
 
 export default async function DashboardIndex() {
   const session = await getServerSession(authOptions)
@@ -27,10 +29,10 @@ export default async function DashboardIndex() {
       break
     default:
       return (
-         <div className="p-10">
-           <h1 className="text-2xl">Role Not Recognized</h1>
-           <p>Please contact IT. Your role is: {role}</p>
-         </div>
+        <StatePanel icon={UserX} title="No workspace for this role">
+          Your account&apos;s role ({role}) isn&apos;t linked to a workspace.
+          Contact an administrator.
+        </StatePanel>
       )
   }
 }

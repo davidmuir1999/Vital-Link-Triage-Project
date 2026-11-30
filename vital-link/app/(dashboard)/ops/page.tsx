@@ -1,5 +1,9 @@
 import { prisma } from "@/src/lib/db";
+import type { Metadata } from "next";
 import BedBureauBoard from "@/src/components/BedBureauBoard";
+import { PageHeader } from "@/src/components/common/PageHeader";
+
+export const metadata: Metadata = { title: "Bed bureau" };
 
 export default async function BedBureauPage() {
   const unassignedPatients = await prisma.patient.findMany({
@@ -23,12 +27,12 @@ export default async function BedBureauPage() {
   });
 
   return (
-    <div className="p-8 h-screen flex flex-col">
-      <h1 className="text-3xl font-bold mb-6">Bed Bureau Operations</h1>
-      <BedBureauBoard
-        initialPatients={unassignedPatients}
-        initialWards={wards}
+    <>
+      <PageHeader
+        title="Bed bureau"
+        description="Drag a patient from the queue onto a free bed. Drag an admitted patient to another bed to transfer them."
       />
-    </div>
+      <BedBureauBoard initialPatients={unassignedPatients} initialWards={wards} />
+    </>
   );
 }

@@ -22,12 +22,17 @@ export function calculateNEWS2(v: Vitals): number {
     else if (v.oxygenSat >= 94 && v.oxygenSat <= 95) score += 1;
   }
 
+  // SpO2 Scale 2 (RCP NEWS2): target range 88–92%. Saturations of 93%+
+  // only score when the patient is on supplemental oxygen; on air they score 0.
   if (v.hypercapnicFailure) {
-    if (v.oxygenSat <= 83 || v.oxygenSat >= 97) score += 3;
-    else if (v.oxygenSat >= 95 && v.oxygenSat <= 96) score += 2;
-    else if (v.oxygenSat >= 93 && v.oxygenSat <= 94) score += 1;
-    else if (v.oxygenSat >= 84 && v.oxygenSat <= 85) score += 2;
-    else if (v.oxygenSat >= 86 && v.oxygenSat <= 87) score += 1;
+    if (v.oxygenSat <= 83) score += 3;
+    else if (v.oxygenSat <= 85) score += 2;
+    else if (v.oxygenSat <= 87) score += 1;
+    else if (v.oxygenSat >= 93 && v.isOnOxygen) {
+      if (v.oxygenSat >= 97) score += 3;
+      else if (v.oxygenSat >= 95) score += 2;
+      else score += 1;
+    }
   }
 
   if (v.isOnOxygen) score += 2;
@@ -50,14 +55,4 @@ export function calculateNEWS2(v: Vitals): number {
   else score += 3;
 
   return score;
-}
-
-export function getRiskColor(score: number): string {
-  if (score >= 7) return "bg-red-500 text-white";
-
-  if (score >= 5) return "bg-orange-500 text-white";
-
-  if (score >= 1) return "bg-yellow-400 text-black";
-
-  return "bg-green-500 text-white";
 }

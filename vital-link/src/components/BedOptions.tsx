@@ -1,18 +1,39 @@
 "use client";
 
 import { Prisma } from "@prisma/client";
-import { Maximize2, EllipsisVertical, Activity, Save } from "lucide-react";
+import { EllipsisVertical, Pencil } from "lucide-react";
 import { useState, useTransition } from "react";
 import { useForm, SubmitHandler } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { toast } from "sonner";
+import { cn } from "@/lib/utils";
 import { dischargePatient } from "../actions/bed-management";
 import { updatePatientVitals } from "../actions/clinical-actions";
+import { useDemoSwitch } from "../hooks/use-demo-switch";
+import {
+  CONSCIOUSNESS_LABELS,
+  complaintList,
+  consciousnessLabel,
+  news2Risk,
+} from "../lib/clinical";
+import {
+  ageInYears,
+  formatDate,
+  formatDateTime,
+  formatNhsNumber,
+  patientName,
+} from "../lib/format";
+import { TONES } from "../lib/ui/tones";
 import ClinicalNotesFeed from "./ClinicalNotesFeed";
+import { News2Badge } from "./common/News2Badge";
+import { Button } from "./ui/button";
 import {
   Dialog,
+  DialogClose,
   DialogContent,
+  DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
@@ -21,7 +42,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
@@ -34,13 +54,7 @@ const clientVitalsSchema = z.object({
   temperature: z.number().min(25).max(45),
   isOnOxygen: z.boolean(),
   hypercapnicFailure: z.boolean(),
-  consciousness: z.enum([
-    "ALERT",
-    "CONFUSION",
-    "VOICE",
-    "PAIN",
-    "UNRESPONSIVE",
-  ]),
+  consciousness: z.enum(["ALERT", "CONFUSION", "VOICE", "PAIN", "UNRESPONSIVE"]),
 });
 
 type VitalsFormValues = z.infer<typeof clientVitalsSchema>;
@@ -57,10 +71,23 @@ type BedWithPatientData = Prisma.BedGetPayload<{
   };
 }>;
 
+const fieldClass =
+  "h-9 w-full rounded-md border border-input bg-card px-3 text-sm tabular outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive";
+
+const VITAL_FIELDS = [
+  { name: "respiratoryRate", label: "Respiratory rate", unit: "/min" },
+  { name: "oxygenSat", label: "SpO₂", unit: "%" },
+  { name: "temperature", label: "Temperature", unit: "°C", step: "0.1" },
+  { name: "bpSystolic", label: "Systolic BP", unit: "mmHg" },
+  { name: "heartRate", label: "Heart rate", unit: "bpm" },
+] as const;
+
 export default function BedOptions({ bed }: { bed: BedWithPatientData }) {
   const patient = bed.patient;
   const [isPending, startTransition] = useTransition();
   const [isEditingVitals, setIsEditingVitals] = useState(false);
+  const [confirmDischarge, setConfirmDischarge] = useState(false);
+  const { announce } = useDemoSwitch();
 
   const {
     register,
@@ -77,24 +104,25 @@ export default function BedOptions({ bed }: { bed: BedWithPatientData }) {
       temperature: patient?.temperature || 0,
       isOnOxygen: patient?.isOnOxygen || false,
       hypercapnicFailure: patient?.hypercapnicFailure || false,
-      consciousness: (patient?.consciousness as any) || "ALERT",
+      consciousness:
+        (patient?.consciousness as VitalsFormValues["consciousness"]) || "ALERT",
     },
   });
 
   if (!patient) return null;
 
+  const name = patientName(patient);
+  const risk = news2Risk(patient.news2Score);
+
   const handleDischarge = () => {
-    if (
-      !window.confirm(
-        `Are you sure you want to discharge ${patient.firstName} ${patient.lastName}?`
-      )
-    )
-      return;
     startTransition(async () => {
       const result = await dischargePatient(patient.id, bed.id);
-      if (result.error) toast.error(result.error);
-      else
-        toast.success(`${patient.firstName} ${patient.lastName} discharged.`);
+      if (result.error) {
+        toast.error(result.error);
+        return;
+      }
+      setConfirmDischarge(false);
+      announce(`${patient.firstName} ${patient.lastName} discharged.`, "DOCTOR");
     });
   };
 
@@ -114,376 +142,267 @@ export default function BedOptions({ bed }: { bed: BedWithPatientData }) {
       if (result.error) {
         toast.error(result.error);
       } else {
-        toast.success(`Vitals saved. New NEWS2 Score: ${result.news2Score}`);
+        toast.success(`Vitals saved. NEWS2 is now ${result.news2Score}.`);
         setIsEditingVitals(false);
       }
     });
   };
 
+  const observations = [
+    { label: "Respiratory rate", value: patient.respiratoryRate, unit: "/min" },
+    {
+      label: "SpO₂",
+      value: patient.oxygenSat,
+      unit: "%",
+      note: [patient.isOnOxygen && "on O₂", patient.hypercapnicFailure && "Scale 2"]
+        .filter(Boolean)
+        .join(" · "),
+    },
+    { label: "Temperature", value: patient.temperature, unit: "°C" },
+    { label: "Systolic BP", value: patient.bpSystolic, unit: "mmHg" },
+    { label: "Heart rate", value: patient.heartRate, unit: "bpm" },
+    { label: "Consciousness", value: consciousnessLabel(patient.consciousness) },
+  ];
+
   return (
-    <Dialog>
-      <div className="text-gray-400 flex gap-2 z-10 p-2">
-        <DialogTrigger asChild>
-          <button className="hover:text-black hover:bg-gray-100 p-1.5 rounded-md transition duration-200">
-            <Maximize2 className="w-4 h-4" />
-          </button>
-        </DialogTrigger>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button className="hover:text-black hover:bg-gray-100 p-1.5 rounded-md transition duration-200">
-              <EllipsisVertical className="w-4 h-4" />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-48">
-            <DropdownMenuLabel>Bed Actions</DropdownMenuLabel>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem className="text-amber-600 font-medium cursor-pointer">
-              Flag Cleaning Required
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              onClick={handleDischarge}
-              disabled={isPending}
-              className={`font-medium cursor-pointer focus:bg-red-50 focus:text-red-700 ${
-                isPending ? "text-gray-400" : "text-red-600"
-              }`}
-            >
-              {isPending ? "Discharging..." : "Discharge Patient"}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
+    <>
+      <div className="flex items-center gap-1">
+        <Dialog>
+          <DialogTrigger asChild>
+            <Button size="sm" variant="outline" aria-label={`Open record for ${name}`}>
+              Open
+            </Button>
+          </DialogTrigger>
 
-      <DialogContent className="max-w-[100vw]! h-screen sm:max-w-[80vw]! sm:h-[90vh] flex flex-col p-4 sm:p-6 sm:overflow-hidden m-0 sm:m-auto rounded-none sm:rounded-xl">
-        <DialogHeader className="border-b pb-4 shrink-0 pr-6 sm:pr-8">
-          <DialogTitle className="text-xl sm:text-2xl flex flex-wrap items-center gap-3 sm:gap-4 pt-2">
-            <span className="font-bold text-slate-900">
-              {patient.lastName}, {patient.firstName}
-            </span>
-            <span
-              className={`text-xs sm:text-sm px-2 sm:px-3 py-1 rounded-md font-bold shadow-sm ${
-                patient.news2Score >= 7
-                  ? "bg-red-100 text-red-800 border border-red-200"
-                  : patient.news2Score >= 5
-                  ? "bg-orange-100 text-orange-800 border border-orange-200"
-                  : patient.news2Score >= 1
-                  ? "bg-yellow-100 text-yellow-800 border border-yellow-200"
-                  : "bg-green-100 text-green-800 border border-green-200"
-              }`}
-            >
-              NEWS2: {patient.news2Score}
-            </span>
-          </DialogTitle>
-          <div className="sm:text-sm text-xs text-slate-500 flex flex-col sm:flex-row sm:flex-wrap sm:gap-x-6 gap-y-1 mt-2">
-            <span className="font-mono">NHS: {patient.nhsNumber}</span>
-            <span>DOB: {new Date(patient.dob).toLocaleDateString()}</span>
-            <span>
-              Admitted:{" "}
-              {new Date(patient.admissionDate).toLocaleString([], {
-                dateStyle: "short",
-                timeStyle: "short",
-              })}
-            </span>
-          </div>
-        </DialogHeader>
-
-        <div className="flex-1 overflow-y-auto lg:overflow-hidden mt-4">
-          <div className="flex flex-col lg:grid lg:grid-cols-2 gap-6 lg:gap-8 h-full">
-            <div className="lg:border-r lg:pr-6 lg:overflow-y-auto flex flex-col pb-4">
-              <h3 className="font-bold text-lg mb-3 text-slate-800">
-                Clinical Overview
-              </h3>
-              <div className="bg-slate-50 border border-slate-200 p-4 rounded-xl mb-6 shadow-sm">
-                <p className="font-semibold text-sm text-slate-800">
-                  Presenting Complaints:
-                </p>
-                <p className="text-sm text-slate-600 mt-1">
-                  {patient.complaintCategory.join(", ").replace(/_/g, " ")}
-                </p>
-                {patient.complaintDetails && (
-                  <p className="text-sm text-slate-500 italic mt-3 border-l-2 border-slate-300 pl-3">
-                    "{patient.complaintDetails}"
-                  </p>
-                )}
+          <DialogContent
+            aria-describedby={undefined}
+            className="flex h-[100dvh] max-w-none flex-col gap-0 overflow-hidden rounded-none p-0 sm:h-[85vh] sm:max-w-5xl sm:rounded-lg"
+          >
+            <DialogHeader className="border-b px-6 py-4 pr-12 text-left">
+              <div className="flex flex-wrap items-center gap-3">
+                <DialogTitle className="text-xl font-semibold">{name}</DialogTitle>
+                <News2Badge score={patient.news2Score} />
               </div>
-
-              <div className="flex justify-between items-end mb-4 border-b border-slate-100 pb-3">
-                <h4 className="font-bold text-slate-800">Current Vitals</h4>
-
-                {!isEditingVitals && (
-                  <button
-                    onClick={() => setIsEditingVitals(true)}
-                    className="bg-blue-50 text-blue-700 hover:bg-blue-100 px-3 py-1.5 rounded-md text-xs font-bold flex items-center gap-1.5 transition-colors border border-blue-200 shadow-sm"
-                  >
-                    <Activity size={14} /> Update Vitals
-                  </button>
-                )}
-              </div>
-
-              {isEditingVitals ? (
-                <form
-                  onSubmit={handleSubmit(onSubmit)}
-                  className="flex flex-col gap-5 animate-in fade-in slide-in-from-top-2 duration-200 p-1"
-                >
-                  <div className="grid grid-cols-2 gap-3 sm:gap-4 text-sm">
-                    <label className="flex flex-col text-sm font-medium text-slate-700">
-                      <span className="flex justify-between mb-1">
-                        Heart Rate{" "}
-                        {errors.heartRate && (
-                          <span className="text-red-500 text-[10px] uppercase font-bold">
-                            {errors.heartRate.message}
-                          </span>
-                        )}
-                      </span>
-                      <input
-                        {...register("heartRate", { valueAsNumber: true })}
-                        type="number"
-                        className={`h-10 px-3 border rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 outline-none transition-all ${
-                          errors.heartRate
-                            ? "border-red-500 bg-red-50"
-                            : "border-slate-200"
-                        }`}
-                      />
-                    </label>
-
-                    <label className="flex flex-col text-sm font-medium text-slate-700">
-                      <span className="flex justify-between mb-1">
-                        BP (Systolic){" "}
-                        {errors.bpSystolic && (
-                          <span className="text-red-500 text-[10px] uppercase font-bold">
-                            {errors.bpSystolic.message}
-                          </span>
-                        )}
-                      </span>
-                      <input
-                        {...register("bpSystolic", { valueAsNumber: true })}
-                        type="number"
-                        className={`h-10 px-3 border rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 outline-none transition-all ${
-                          errors.bpSystolic
-                            ? "border-red-500 bg-red-50"
-                            : "border-slate-200"
-                        }`}
-                      />
-                    </label>
-
-                    <label className="flex flex-col text-sm font-medium text-slate-700">
-                      <span className="flex justify-between mb-1">
-                        Resp Rate{" "}
-                        {errors.respiratoryRate && (
-                          <span className="text-red-500 text-[10px] uppercase font-bold">
-                            {errors.respiratoryRate.message}
-                          </span>
-                        )}
-                      </span>
-                      <input
-                        {...register("respiratoryRate", {
-                          valueAsNumber: true,
-                        })}
-                        type="number"
-                        className={`h-10 px-3 border rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 outline-none transition-all ${
-                          errors.respiratoryRate
-                            ? "border-red-500 bg-red-50"
-                            : "border-slate-200"
-                        }`}
-                      />
-                    </label>
-
-                    <label className="flex flex-col text-sm font-medium text-slate-700">
-                      <span className="flex justify-between mb-1">
-                        SpO2 %{" "}
-                        {errors.oxygenSat && (
-                          <span className="text-red-500 text-[10px] uppercase font-bold">
-                            {errors.oxygenSat.message}
-                          </span>
-                        )}
-                      </span>
-                      <input
-                        {...register("oxygenSat", { valueAsNumber: true })}
-                        type="number"
-                        className={`h-10 px-3 border rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 outline-none transition-all ${
-                          errors.oxygenSat
-                            ? "border-red-500 bg-red-50"
-                            : "border-slate-200"
-                        }`}
-                      />
-                    </label>
-
-                    <label className="flex flex-col text-sm font-medium text-slate-700">
-                      <span className="flex justify-between mb-1">
-                        Temp °C{" "}
-                        {errors.temperature && (
-                          <span className="text-red-500 text-[10px] uppercase font-bold">
-                            {errors.temperature.message}
-                          </span>
-                        )}
-                      </span>
-                      <input
-                        {...register("temperature", { valueAsNumber: true })}
-                        type="number"
-                        step="0.1"
-                        className={`h-10 px-3 border rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 outline-none transition-all ${
-                          errors.temperature
-                            ? "border-red-500 bg-red-50"
-                            : "border-slate-200"
-                        }`}
-                      />
-                    </label>
-
-                    <label className="flex flex-col text-sm font-medium text-slate-700">
-                      <span className="mb-1">Consciousness</span>
-                      <select
-                        {...register("consciousness")}
-                        className="h-10 px-3 border border-slate-200 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 outline-none bg-white"
-                      >
-                        <option value="ALERT">Alert</option>
-                        <option value="CONFUSION">New Confusion</option>
-                        <option value="VOICE">Responds to Voice</option>
-                        <option value="PAIN">Responds to Pain</option>
-                        <option value="UNRESPONSIVE">Unresponsive</option>
-                      </select>
-                    </label>
-                  </div>
-
-                  <div className="flex flex-col gap-3 mt-2">
-                    <label className="flex items-center gap-3 p-3 border border-slate-200 rounded-lg cursor-pointer hover:bg-slate-50 transition-colors shadow-sm">
-                      <input
-                        {...register("isOnOxygen")}
-                        type="checkbox"
-                        className="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                      />
-                      <div className="flex flex-col">
-                        <span className="text-sm font-bold text-slate-800">
-                          Supplemental Oxygen
-                        </span>
-                        <span className="text-xs text-slate-500">
-                          Patient is currently receiving air/oxygen therapy
-                        </span>
-                      </div>
-                    </label>
-
-                    <label className="flex items-center gap-3 p-3 border border-slate-200 rounded-lg cursor-pointer hover:bg-slate-50 transition-colors shadow-sm">
-                      <input
-                        {...register("hypercapnicFailure")}
-                        type="checkbox"
-                        className="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                      />
-                      <div className="flex flex-col">
-                        <span className="text-sm font-bold text-slate-800">
-                          Target SpO2 88-92%
-                        </span>
-                        <span className="text-xs text-slate-500">
-                          COPD / Known hypercapnic respiratory failure
-                        </span>
-                      </div>
-                    </label>
-                  </div>
-
-                  <div className="flex gap-3 justify-end mt-2 pt-4 border-t border-slate-100">
-                    <button
-                      type="button"
-                      onClick={() => setIsEditingVitals(false)}
-                      disabled={isPending}
-                      className="px-4 py-2.5 text-sm font-bold text-slate-600 hover:bg-slate-100 rounded-lg transition-colors"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={isPending || !isValid}
-                      className="px-5 py-2.5 text-sm font-bold bg-blue-600 text-white hover:bg-blue-700 rounded-lg shadow-md transition-all flex items-center gap-2 disabled:opacity-50"
-                    >
-                      <Save size={16} />{" "}
-                      {isPending ? "Calculating..." : "Save Vitals"}
-                    </button>
-                  </div>
-                </form>
-              ) : (
-                <div className="grid grid-cols-2 gap-4 text-sm">
-                  <div className="bg-white border border-slate-200 shadow-sm p-4 rounded-xl flex items-center justify-between">
-                    <span className="text-slate-500 font-bold text-xs uppercase tracking-wider">
-                      HR
-                    </span>
-                    <span className="font-black text-slate-900 text-lg">
-                      {patient.heartRate}{" "}
-                      <span className="text-xs font-medium text-slate-400">
-                        bpm
-                      </span>
-                    </span>
-                  </div>
-                  <div className="bg-white border border-slate-200 shadow-sm p-4 rounded-xl flex items-center justify-between">
-                    <span className="text-slate-500 font-bold text-xs uppercase tracking-wider">
-                      BP
-                    </span>
-                    <span className="font-black text-slate-900 text-lg">
-                      {patient.bpSystolic}
-                    </span>
-                  </div>
-                  <div className="bg-white border border-slate-200 shadow-sm p-4 rounded-xl flex items-center justify-between">
-                    <span className="text-slate-500 font-bold text-xs uppercase tracking-wider">
-                      Resp
-                    </span>
-                    <span className="font-black text-slate-900 text-lg">
-                      {patient.respiratoryRate}
-                    </span>
-                  </div>
-                  <div className="bg-white border border-slate-200 shadow-sm p-4 rounded-xl flex items-center justify-between">
-                    <span className="text-slate-500 font-bold text-xs uppercase tracking-wider">
-                      SpO2
-                    </span>
-                    <span className="font-black text-slate-900 text-lg">
-                      {patient.oxygenSat}%{" "}
-                      {patient.isOnOxygen && (
-                        <span className="text-blue-500 text-xs font-bold ml-1 bg-blue-50 px-1 py-0.5 rounded">
-                          O2
-                        </span>
-                      )}
-                    </span>
-                  </div>
-                  <div className="bg-white border border-slate-200 shadow-sm p-4 rounded-xl flex items-center justify-between">
-                    <span className="text-slate-500 font-bold text-xs uppercase tracking-wider">
-                      Temp
-                    </span>
-                    <span className="font-black text-slate-900 text-lg">
-                      {patient.temperature}°
-                    </span>
-                  </div>
-                  <div className="bg-white border border-slate-200 shadow-sm p-4 rounded-xl flex items-center justify-between">
-                    <span className="text-slate-500 font-bold text-xs uppercase tracking-wider">
-                      ACVPU
-                    </span>
-                    <span className="font-black text-slate-900 truncate w-24 text-right">
-                      {patient.consciousness}
-                    </span>
-                  </div>
+              <dl className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-muted-foreground">
+                <div className="flex gap-1.5">
+                  <dt>NHS</dt>
+                  <dd className="text-foreground tabular">
+                    {formatNhsNumber(patient.nhsNumber)}
+                  </dd>
                 </div>
-              )}
-            </div>
+                <div className="flex gap-1.5">
+                  <dt>Born</dt>
+                  <dd className="text-foreground tabular">
+                    {formatDate(patient.dob)} ({ageInYears(patient.dob)} y)
+                  </dd>
+                </div>
+                <div className="flex gap-1.5">
+                  <dt className="sr-only">Location</dt>
+                  <dd className="text-foreground">{bed.label}</dd>
+                </div>
+                <div className="flex gap-1.5">
+                  <dt>Admitted</dt>
+                  <dd className="text-foreground tabular">
+                    {formatDateTime(patient.admissionDate)}
+                  </dd>
+                </div>
+              </dl>
+            </DialogHeader>
 
-            <div className="h-100 lg:h-full flex flex-col bg-slate-50/50 rounded-xl sm:rounded-2xl border border-slate-200 shadow-inner mt-4 lg:mt-0">
-              <div className="p-3 sm:p-4 border-b border-slate-200 bg-white shadow-sm z-10 rounded-t-xl sm:rounded-t-2xl">
-                <h3 className="font-bold text-base sm:text-lg text-slate-800">
-                  Clinical Notes Log
-                </h3>
+            <div className="grid min-h-0 flex-1 overflow-y-auto lg:grid-cols-[1fr_22rem] lg:overflow-hidden">
+              <div className="space-y-8 px-6 py-5 lg:overflow-y-auto">
+                <section aria-labelledby="presenting">
+                  <h3 id="presenting" className="text-sm font-semibold text-foreground">
+                    Presenting complaint
+                  </h3>
+                  <p className="mt-1 text-sm text-foreground">
+                    {complaintList(patient.complaintCategory)}
+                  </p>
+                  {patient.complaintDetails && (
+                    <p className="mt-1 text-sm text-muted-foreground">
+                      {patient.complaintDetails}
+                    </p>
+                  )}
+                </section>
+
+                <section aria-labelledby="observations">
+                  <div className="flex items-center justify-between">
+                    <h3 id="observations" className="text-sm font-semibold text-foreground">
+                      Observations
+                    </h3>
+                    {!isEditingVitals && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setIsEditingVitals(true)}
+                      >
+                        <Pencil /> Update vitals
+                      </Button>
+                    )}
+                  </div>
+
+                  {isEditingVitals ? (
+                    <form onSubmit={handleSubmit(onSubmit)} className="mt-3 space-y-4">
+                      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+                        {VITAL_FIELDS.map((f) => (
+                          <label key={f.name} className="space-y-1.5">
+                            <span className="flex items-baseline justify-between text-sm font-medium text-foreground">
+                              {f.label}
+                              <span className="text-xs font-normal text-muted-foreground">
+                                {errors[f.name]?.message ?? f.unit}
+                              </span>
+                            </span>
+                            <input
+                              {...register(f.name, { valueAsNumber: true })}
+                              type="number"
+                              step={"step" in f ? f.step : undefined}
+                              aria-invalid={!!errors[f.name]}
+                              className={fieldClass}
+                            />
+                          </label>
+                        ))}
+                        <label className="space-y-1.5">
+                          <span className="block text-sm font-medium text-foreground">
+                            Consciousness
+                          </span>
+                          <select {...register("consciousness")} className={fieldClass}>
+                            {Object.entries(CONSCIOUSNESS_LABELS).map(([value, label]) => (
+                              <option key={value} value={value}>
+                                {label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+
+                      <div className="space-y-2">
+                        <label className="flex items-center gap-2.5 text-sm text-foreground">
+                          <input
+                            {...register("isOnOxygen")}
+                            type="checkbox"
+                            className="size-4 accent-primary"
+                          />
+                          Receiving supplemental oxygen
+                        </label>
+                        <label className="flex items-center gap-2.5 text-sm text-foreground">
+                          <input
+                            {...register("hypercapnicFailure")}
+                            type="checkbox"
+                            className="size-4 accent-primary"
+                          />
+                          Use SpO₂ Scale 2 (target 88–92%)
+                        </label>
+                      </div>
+
+                      <div className="flex justify-end gap-2 border-t pt-4">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          onClick={() => setIsEditingVitals(false)}
+                          disabled={isPending}
+                        >
+                          Cancel
+                        </Button>
+                        <Button type="submit" disabled={isPending || !isValid}>
+                          {isPending ? "Saving…" : "Save vitals"}
+                        </Button>
+                      </div>
+                    </form>
+                  ) : (
+                    <>
+                      <dl className="mt-3 grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border sm:grid-cols-3">
+                        {observations.map((o) => (
+                          <div key={o.label} className="bg-card px-4 py-3">
+                            <dt className="text-xs text-muted-foreground">{o.label}</dt>
+                            <dd className="mt-1 text-foreground tabular">
+                              <span className="text-lg font-semibold">{o.value}</span>
+                              {"unit" in o && o.unit && (
+                                <span className="ml-1 text-xs text-muted-foreground">{o.unit}</span>
+                              )}
+                              {"note" in o && o.note && (
+                                <span className="ml-2 text-xs text-muted-foreground">{o.note}</span>
+                              )}
+                            </dd>
+                          </div>
+                        ))}
+                      </dl>
+                      <p
+                        className={cn(
+                          "mt-3 rounded-md border-l-[3px] px-3 py-2 text-sm",
+                          TONES[risk.tone].accent,
+                          TONES[risk.tone].surface === "bg-card" ? "bg-muted" : TONES[risk.tone].surface
+                        )}
+                      >
+                        <span className="font-medium text-foreground">{risk.label} risk. </span>
+                        <span className="text-muted-foreground">{risk.response}</span>
+                      </p>
+                    </>
+                  )}
+                </section>
               </div>
-              <div className="flex-1 overflow-hidden p-2">
+
+              <section
+                aria-labelledby="notes"
+                className="flex min-h-96 flex-col border-t bg-background lg:min-h-0 lg:border-t-0 lg:border-l"
+              >
+                <h3 id="notes" className="border-b px-5 py-3 text-sm font-semibold text-foreground">
+                  Notes
+                </h3>
                 <ClinicalNotesFeed
                   patientId={patient.id}
                   initialNotes={[...patient.history]
                     .map((note) => ({
                       ...note,
-                      author: note.author || { name: "System", role: "System" },
+                      author: note.author || { name: "System", role: "SYSTEM" },
                     }))
                     .sort(
                       (a, b) =>
-                        new Date(a.timestamp).getTime() -
-                        new Date(b.timestamp).getTime()
+                        new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
                     )}
                 />
-              </div>
+              </section>
             </div>
-          </div>
-        </div>
-      </DialogContent>
-    </Dialog>
+          </DialogContent>
+        </Dialog>
+
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button size="icon-sm" variant="ghost" aria-label={`Actions for ${bed.label}`}>
+              <EllipsisVertical />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-48">
+            <DropdownMenuItem>Flag cleaning required</DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem variant="destructive" onSelect={() => setConfirmDischarge(true)}>
+              Discharge patient
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+
+      <Dialog open={confirmDischarge} onOpenChange={setConfirmDischarge}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              Discharge {patient.firstName} {patient.lastName}?
+            </DialogTitle>
+            <DialogDescription>
+              {bed.label} will be released and sent to housekeeping for cleaning.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <DialogClose asChild>
+              <Button variant="ghost" disabled={isPending}>
+                Cancel
+              </Button>
+            </DialogClose>
+            <Button variant="destructive" onClick={handleDischarge} disabled={isPending}>
+              {isPending ? "Discharging…" : "Discharge"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
