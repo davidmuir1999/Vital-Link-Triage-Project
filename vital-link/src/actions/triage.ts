@@ -1,12 +1,14 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { requireRole, revalidateHospitalViews } from "@/src/lib/auth";
 import {prisma} from "@/src/lib/db";
 import { TriageSchema } from "@/src/lib/validations/triage";
 import { calculateNEWS2 } from "@/src/lib/calculators/news2";
-import { ComplaintCategory } from "@prisma/client";
 
 export async function createPatient(rawData: unknown) {
+  const auth = await requireRole(["TRIAGE_NURSE"]);
+  if ("error" in auth) return { error: auth.error };
+
   const validatedFields = TriageSchema.safeParse(rawData);
 
   if (!validatedFields.success) {
@@ -52,12 +54,12 @@ export async function createPatient(rawData: unknown) {
         news2Score: serverGeneratedScore,
 
         // Complaints
-        complaintCategory: data.complaintCategory as ComplaintCategory[], 
+        complaintCategory: data.complaintCategory,
         complaintDetails: data.complaintDetails,
       },
     });
 
-    revalidatePath("/dashboard");
+    revalidateHospitalViews();
     return { success: true, id: newPatient.id };
   } catch (error) {
     console.error("Database Error:", error);

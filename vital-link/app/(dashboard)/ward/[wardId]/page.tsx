@@ -1,26 +1,29 @@
-import { prisma } from "@/src/lib/db";
-import { notFound } from "next/navigation";
+import type { Metadata } from "next";
 import Link from "next/link";
+import { notFound } from "next/navigation";
+import { FileText } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { prisma } from "@/src/lib/db";
 import BedOptions from "@/src/components/BedOptions";
+import { PageHeader } from "@/src/components/common/PageHeader";
+import { News2Badge } from "@/src/components/common/News2Badge";
+import { StatusBadge } from "@/src/components/common/StatusBadge";
+import { Button } from "@/src/components/ui/button";
 import { sortBedsByLabel } from "@/src/lib/helperFunctions/sortingBedsByLabel";
-import { FileText, PlusCircle } from "lucide-react"; // <-- Added PlusCircle for empty beds
+import { BED_STATUS, complaintList, news2Risk } from "@/src/lib/clinical";
+import { formatTime, patientName } from "@/src/lib/format";
+import { TONES } from "@/src/lib/ui/tones";
 
 interface PageProps {
   params: Promise<{ wardId: string }>;
 }
 
-export default async function WardPage({ params }: PageProps) {
-  const { wardId } = await params;
-
-  const ward = await prisma.ward.findUnique({
-    where: {
-      id: wardId,
-    },
+async function getWard(wardId: string) {
+  return prisma.ward.findUnique({
+    where: { id: wardId },
     include: {
       beds: {
-        orderBy: {
-          label: "asc",
-        },
+        orderBy: { label: "asc" },
         include: {
           patient: {
             include: {
@@ -34,129 +37,110 @@ export default async function WardPage({ params }: PageProps) {
       },
     },
   });
+}
+
+export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
+  const { wardId } = await params;
+  const ward = await prisma.ward.findUnique({ where: { id: wardId }, select: { name: true } });
+  return { title: ward?.name ?? "Ward" };
+}
+
+export default async function WardPage({ params }: PageProps) {
+  const { wardId } = await params;
+  const ward = await getWard(wardId);
 
   if (!ward) {
     notFound();
   }
 
-  const sortedBeds = sortBedsByLabel(ward.beds);
+  const beds = sortBedsByLabel(ward.beds);
+  const occupied = beds.filter((b) => b.status === "OCCUPIED").length;
 
   return (
-    <div className="p-6 space-y-8">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-bold text-slate-900">{ward.name}</h1>
-          <p className="text-slate-500 mt-1">
-            {ward.type} Ward • {ward.beds.length} Beds Total
-          </p>
-        </div>
+    <>
+      <PageHeader
+        back={{ href: "/ward", label: "Wards" }}
+        title={ward.name}
+        description={`${ward.type} · ${occupied} of ${beds.length} beds occupied`}
+        actions={
+          <Button asChild variant="outline">
+            <Link href={`/ward/${wardId}/handover`}>
+              <FileText /> Handover sheet
+            </Link>
+          </Button>
+        }
+      />
 
-        <div className="flex items-center gap-3">
-          <Link
-            href={`/ward/${wardId}/handover`}
-            className="flex items-center gap-2 bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 px-4 py-2 rounded-md font-bold transition-colors shadow-sm whitespace-nowrap h-10"
-          >
-            <FileText size={18} />
-            <span>Handover PDF</span>
-          </Link>
-          <Link
-            href="/ward"
-            className="px-4 py-2 text-sm font-bold text-slate-600 bg-white border border-slate-300 rounded-md hover:bg-slate-50 transition-colors flex items-center justify-center shadow-sm whitespace-nowrap h-10"
-          >
-            ← Back to List
-          </Link>
-        </div>
-      </div>
+      {beds.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No beds are configured for this ward.</p>
+      ) : (
+        <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {beds.map((bed) => {
+            const patient = bed.status === "OCCUPIED" ? bed.patient : null;
+            const tone = patient
+              ? news2Risk(patient.news2Score).tone
+              : BED_STATUS[bed.status].tone;
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
-        {sortedBeds.map((bed) => (
-          <div
-            key={bed.id}
-            className={`
-                  p-5 rounded-xl border-2 transition-all cursor-pointer flex flex-col h-56 relative overflow-hidden
-                  ${
+            return (
+              <li key={bed.id}>
+                <article
+                  aria-label={bed.label}
+                  data-bed-label={bed.label}
+                  data-bed-status={bed.status}
+                  className={cn(
+                    "flex h-full flex-col rounded-lg border p-4",
+                    patient && "min-h-40",
+                    !patient && "sm:min-h-40",
                     bed.status === "AVAILABLE"
-                      ? "border-dashed border-slate-300 bg-slate-50 hover:border-slate-400 hover:bg-slate-100"
-                      : bed.status === "CLEANING_REQUIRED"
-                      ? "border-amber-300 bg-amber-50 hover:border-amber-400"
-                      : bed.status === "OCCUPIED"
-                      ? "border-slate-200 bg-white shadow-sm hover:border-blue-300 hover:shadow-md"
-                      : "bg-gray-100 border-gray-300"
-                  }
-                `}
-          >
-            <div className="flex justify-between items-start mb-1">
-              <span className="font-bold text-slate-800 text-lg">{bed.label}</span>
+                      ? "border-dashed border-input bg-card"
+                      : cn("border-l-[3px]", TONES[tone].accent),
+                    bed.status === "CLEANING_REQUIRED" && TONES.cleaning.surface,
+                    bed.status === "MAINTENANCE" && "bg-muted",
+                    bed.status === "OCCUPIED" && "bg-card"
+                  )}
+                >
+                  <header className="flex items-center justify-between gap-2">
+                    <h2 className="text-sm font-medium text-muted-foreground">{bed.label}</h2>
+                    {!patient && bed.status !== "AVAILABLE" && (
+                      <StatusBadge tone={BED_STATUS[bed.status].tone}>
+                        {BED_STATUS[bed.status].label}
+                      </StatusBadge>
+                    )}
+                  </header>
 
-              <span
-                className={`h-3 w-3 rounded-full shadow-sm ${
-                  bed.status === "AVAILABLE"
-                    ? "bg-slate-300"
-                    : bed.status === "CLEANING_REQUIRED"
-                    ? "bg-amber-500 animate-pulse"
-                    : bed.status === "OCCUPIED"
-                    ? "bg-blue-500"
-                    : "bg-gray-500"
-                }`}
-              />
-            </div>
-
-            <div className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-3">
-              {bed.status.replace(/_/g, " ")}
-            </div>
-
-            {bed.status === "AVAILABLE" ? (
-              <div className="flex-1 flex flex-col items-center justify-center text-slate-400 opacity-60 mt-2">
-                <PlusCircle size={28} className="mb-2 text-slate-400" />
-                <span className="text-sm font-medium">Ready for admission</span>
-              </div>
-            ) : bed.status === "OCCUPIED" && bed.patient ? (
-              <div className="mt-auto bg-slate-50 p-3 rounded-lg border border-slate-100 flex-1 flex flex-col justify-between">
-                <div>
-                  <p className="font-bold text-slate-900 truncate text-base">
-                    {bed.patient.lastName}, {bed.patient.firstName}
-                  </p>
-                  <span className="text-xs text-slate-500 font-mono mt-1 block">
-                    NHS: *{bed.patient.nhsNumber.slice(-4)}
-                  </span>
-                </div>
-                
-                <div className="flex justify-between items-end mt-2">
-                  <span
-                    className={`text-xs px-2.5 py-1 rounded-md font-bold shadow-sm ${
-                      bed.patient.news2Score >= 7
-                        ? "bg-red-100 text-red-800 border border-red-200"
-                        : bed.patient.news2Score >= 5
-                        ? "bg-orange-100 text-orange-800 border border-orange-200"
-                        : "bg-green-100 text-green-800 border border-green-200"
-                    }`}
-                  >
-                    NEWS: {bed.patient.news2Score}
-                  </span>
-                </div>
-              </div>
-            ) : bed.status === "OCCUPIED" && !bed.patient ? (
-              <div className="mt-auto flex-1 flex items-center justify-center">
-                <span className="text-xs font-medium text-slate-900 bg-red-100 border border-red-200 px-3 py-1.5 rounded-md shadow-sm">
-                  System Error: Occupied (No Data)
-                </span>
-              </div>
-            ) : null}
-
-            {bed.status === "OCCUPIED" && (
-              <div className="absolute bottom-4 right-4">
-                <BedOptions bed={bed} />
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
-
-      {ward.beds.length === 0 && (
-        <div className="text-center py-16 bg-slate-50 rounded-xl border-2 border-dashed border-slate-300">
-          <p className="text-slate-500 font-medium">No beds configured for this ward.</p>
-        </div>
+                  {patient ? (
+                    <>
+                      <div className="mt-2 min-w-0">
+                        <p className="truncate font-semibold text-foreground">
+                          {patientName(patient)}
+                        </p>
+                        <p className="mt-0.5 line-clamp-2 text-sm text-muted-foreground">
+                          {complaintList(patient.complaintCategory)}
+                        </p>
+                      </div>
+                      <footer className="mt-auto flex items-center justify-between gap-2 pt-4">
+                        <News2Badge score={patient.news2Score} />
+                        <BedOptions bed={bed} />
+                      </footer>
+                    </>
+                  ) : bed.status === "OCCUPIED" ? (
+                    <p className="mt-auto text-sm text-destructive">
+                      Marked occupied but no patient is linked.
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-sm text-muted-foreground tabular sm:mt-auto">
+                      {bed.status === "AVAILABLE" && "Available"}
+                      {bed.status === "CLEANING_REQUIRED" &&
+                        `Flagged at ${formatTime(bed.updatedAt)}`}
+                      {bed.status === "MAINTENANCE" && "Not available for patients"}
+                    </p>
+                  )}
+                </article>
+              </li>
+            );
+          })}
+        </ul>
       )}
-    </div>
+    </>
   );
 }

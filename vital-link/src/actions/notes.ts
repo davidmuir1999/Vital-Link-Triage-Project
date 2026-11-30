@@ -1,17 +1,18 @@
 "use server";
 
 import { prisma } from "@/src/lib/db";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/app/api/auth/[...nextauth]/route";
-import { revalidatePath } from "next/cache";
+import { requireRole, revalidateHospitalViews } from "@/src/lib/auth";
 import { z } from "zod";
 
 const noteSchema = z.object({
   patientId: z.string().min(1, "Patient ID is required"),
-  message: z.string().min(1, "Note is required"),
+  message: z.string().trim().min(1, "Note is required").max(5000, "Note is too long"),
 });
 
 export async function addClientNote(rawPatientId: string, rawMessage: string) {
+  const auth = await requireRole(["DOCTOR", "WARD_NURSE"]);
+  if ("error" in auth) return { error: auth.error };
+
   const validateFields = noteSchema.safeParse({
     patientId: rawPatientId,
     message: rawMessage,
@@ -23,33 +24,18 @@ export async function addClientNote(rawPatientId: string, rawMessage: string) {
 
   const { patientId, message } = validateFields.data;
 
-  const session = await getServerSession(authOptions);
-
-  if (!session?.user?.email) {
-    return { error: "You must be logged in to add notes." };
-  }
-
-  const user = await prisma.user.findUnique({
-    where: {
-      email: session.user.email,
-    },
-  });
-
-  if (!user) {
-    return { error: "User not found in database." };
-  }
-
   try {
     await prisma.clinicalLog.create({
       data: {
         patientId,
         message,
-        authorId: user.id,
+        authorId: auth.user.id,
       },
     });
-    revalidatePath("/dashboard");
+    revalidateHospitalViews();
     return { success: true };
   } catch (error) {
+    console.error("Failed to save clinical note:", error);
     return { error: "Failed to save clinical note." };
   }
 }

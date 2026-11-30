@@ -1,8 +1,12 @@
+import type { Metadata } from "next";
 import CleanBedsList from "@/src/components/CleanBedsList";
+import { PageHeader } from "@/src/components/common/PageHeader";
 import { prisma } from "@/src/lib/db";
 import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 import { getServerSession } from "next-auth";
 import { redirect } from "next/navigation";
+
+export const metadata: Metadata = { title: "Cleaning" };
 
 export default async function CleaningPage() {
   const session = await getServerSession(authOptions);
@@ -31,18 +35,19 @@ export default async function CleaningPage() {
     }
   });
 
+  const totalBeds = wardsWithDirtyBeds.reduce((n, w) => n + w.beds.length, 0);
+
   return (
-    <div className="p-6 max-w-4xl mx-auto space-y-6">
-      <h1 className="text-3xl font-bold text-gray-900">Cleaning Schedule</h1>
-      <p className="text-gray-500 mb-8">Beds requiring immediate sanitation.</p>
-      
-      {wardsWithDirtyBeds.length === 0 ? (
-        <div className="text-center py-12 bg-green-50 rounded-lg border-2 border-dashed border-green-200">
-          <p className="text-green-700 font-bold">All clear! No beds require cleaning.</p>
-        </div>
-      ) : (
-        <CleanBedsList dirtyWards={wardsWithDirtyBeds} />
-      )}
+    <div className="max-w-3xl">
+      <PageHeader
+        title="Cleaning"
+        description={
+          totalBeds === 0
+            ? "Beds vacated after a discharge or transfer appear here."
+            : `${totalBeds} ${totalBeds === 1 ? "bed is" : "beds are"} waiting to be cleaned. Marking a bed clean releases it to the bed board.`
+        }
+      />
+      <CleanBedsList dirtyWards={wardsWithDirtyBeds} />
     </div>
   );
 }

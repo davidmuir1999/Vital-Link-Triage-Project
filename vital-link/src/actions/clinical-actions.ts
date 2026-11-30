@@ -1,11 +1,9 @@
 "use server";
 
 import { prisma } from "../lib/db";
-import { revalidatePath } from "next/cache";
+import { requireRole, revalidateHospitalViews } from "../lib/auth";
 import { z } from "zod";
 import { calculateNEWS2 } from "../lib/calculators/news2";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/app/api/auth/[...nextauth]/route";
 
 const vitalsSchema = z.object({
   heartRate: z.coerce.number().min(10, "HR too low").max(300, "HR too high"),
@@ -22,21 +20,9 @@ const vitalsSchema = z.object({
 
 export async function updatePatientVitals(patientId: string, formData: FormData) {
 
-    const session = await getServerSession(authOptions);
-
-    if (!session?.user?.email) {
-        return { error: "You must be logged in to update vitals." };
-    }
-
-    const user = await prisma.user.findUnique({
-        where: {
-          email: session.user.email,
-        },
-    });
-
-    if (!user) {
-        return { error: "User not found in database." };
-    }
+    const auth = await requireRole(["DOCTOR", "WARD_NURSE"]);
+    if ("error" in auth) return { error: auth.error };
+    const { user } = auth;
 
     try {
         const rawData = {
@@ -83,7 +69,7 @@ export async function updatePatientVitals(patientId: string, formData: FormData)
             })
             })
 
-            revalidatePath("/dashboard");
+            revalidateHospitalViews();
             return { success: true, news2Score: newNews2Score };
     } catch (error){
         console.error("Error updating vitals:", error);

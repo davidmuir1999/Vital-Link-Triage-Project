@@ -1,11 +1,17 @@
+import type { Metadata } from "next";
 import NewPatientForm from "@/src/components/NewPatientFrom";
+import { PageHeader } from "@/src/components/common/PageHeader";
+
+export const metadata: Metadata = { title: "Triage admission" };
+
 export default function Triage() {
-    return (
-        <div className="max-w-4xl mx-auto p-6">
-          <h1 className="text-2xl font-bold mb-6">Triage Admission</h1>
-          <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-200">
-            <NewPatientForm />
-          </div>
-        </div>
-      );
+  return (
+    <div className="max-w-5xl">
+      <PageHeader
+        title="Triage admission"
+        description="Record the patient's details and first observations. They join the bed bureau queue once admitted."
+      />
+      <NewPatientForm />
+    </div>
+  );
 }
